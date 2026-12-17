@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docx-sanitizer"
+version = "0.1.0"
+description = "Clean, trim and sanitize Word .docx files before placing them in InDesign"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["lxml>=4.9", "flask>=2.2"]
+
+[project.optional-dependencies]
+dev = ["pytest", "python-docx"]
+
+[project.scripts]
+docx-sanitize = "docx_sanitizer.cli:main"
+docx-sanitize-web = "docx_sanitizer.web:main"
+
+[tool.setuptools]
+packages = ["docx_sanitizer"]
+
+[tool.setuptools.package-data]
+docx_sanitizer = ["templates/*.html"]

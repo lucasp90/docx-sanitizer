@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOCX Sanitizer for InDesign</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --accent:#d3365c; --line:#e3e1dc; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 880px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .drop { border: 2px dashed #c9c6bf; border-radius: 14px; background: var(--card); padding: 34px 18px; text-align: center; cursor: pointer; transition: .15s; }
+  .drop.over { border-color: var(--accent); background: #fff5f7; }
+  .drop strong { font-size: 17px; }
+  .drop small { color: var(--muted); display:block; margin-top:6px; }
+  #files { margin: 12px 0 0; padding: 0; list-style: none; }
+  #files li { background: var(--card); border:1px solid var(--line); border-radius: 8px; padding: 7px 12px; margin-top: 6px; display:flex; justify-content:space-between; gap:10px; }
+  #files button { border:0; background:none; color:var(--muted); cursor:pointer; font-size:16px; }
+  .actions { display:flex; gap:10px; align-items:center; margin: 18px 0; flex-wrap: wrap; }
+  .btn { background: var(--accent); color:#fff; border:0; border-radius: 10px; padding: 12px 22px; font-size: 16px; font-weight: 600; cursor:pointer; }
+  .btn:disabled { opacity:.45; cursor: default; }
+  .link { background:none; border:0; color:var(--muted); text-decoration: underline; cursor:pointer; font-size:14px; }
+  details { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 4px 16px; margin-top: 10px; }
+  summary { cursor:pointer; font-weight:600; padding: 10px 0; }
+  .opt { display:flex; gap:10px; padding: 8px 0; border-top: 1px solid var(--line); align-items:flex-start; }
+  .opt input[type=checkbox] { margin-top: 4px; width:17px; height:17px; accent-color: var(--accent); flex:none; }
+  .opt .help { color: var(--muted); font-size: 13px; }
+  .opt select { margin-top:4px; padding:4px 6px; border-radius:6px; border:1px solid #ccc; font-size:14px; }
+  #status { margin-top: 6px; }
+  .err { color:#b00020; font-weight:600; }
+  .ok { color:#1e7d3c; font-weight:600; }
+  table { width:100%; border-collapse: collapse; background:var(--card); border:1px solid var(--line); border-radius: 10px; overflow:hidden; margin-top: 10px; }
+  th, td { text-align:left; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  td.n { text-align:right; font-variant-numeric: tabular-nums; width: 90px; }
+  h3 { margin: 22px 0 4px; font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>DOCX Sanitizer</h1>
+  <p class="sub">Trim, clean and sanitize Word files so they place cleanly in InDesign. Files are processed in memory and not stored.</p>
+
+  <label class="drop" id="drop">
+    <input type="file" id="picker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
+    <strong>Drop .docx files here</strong> or tap to choose
+    <small>Multiple files are returned as a .zip · max {{ max_mb }} MB</small>
+  </label>
+  <ul id="files"></ul>
+
+  <div class="actions">
+    <button class="btn" id="go" disabled>Clean &amp; download</button>
+    <button class="link" id="reset" type="button">Reset options to defaults</button>
+  </div>
+  <div id="status"></div>
+  <div id="report"></div>
+
+  <h3>Options</h3>
+  <form id="opts">
+  {% for group, items in groups.items() %}
+    <details {% if loop.first %}open{% endif %}>
+      <summary>{{ group }}</summary>
+      {% for o in items %}
+        <div class="opt">
+          {% if o.choices %}
+            <div><div>{{ o.label }}</div>
+              <select name="{{ o.name }}" data-default="{{ o.default }}">
+                {% for value, text in o.choices.items() %}
+                  <option value="{{ value }}" {% if value == o.default %}selected{% endif %}>{{ text }}</option>
+                {% endfor %}
+              </select>
+              {% if o.help %}<div class="help">{{ o.help }}</div>{% endif %}
+            </div>
+          {% else %}
+            <input type="checkbox" id="o-{{ o.name }}" name="{{ o.name }}" data-default="{{ 'true' if o.default else 'false' }}" {% if o.default %}checked{% endif %}>
+            <label for="o-{{ o.name }}"><div>{{ o.label }}</div>{% if o.help %}<div class="help">{{ o.help }}</div>{% endif %}</label>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </details>
+  {% endfor %}
+  </form>
+</main>
+<script>
+const KEY = "docx-sanitizer-options";
+const form = document.getElementById("opts");
+const drop = document.getElementById("drop");
+const picker = document.getElementById("picker");
+const list = document.getElementById("files");
+const go = document.getElementById("go");
+const statusEl = document.getElementById("status");
+const reportEl = document.getElementById("report");
+let files = [];
+
+function readOptions() {
+  const out = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    out[el.name] = el.type === "checkbox" ? el.checked : el.value;
+  }
+  return out;
+}
+function applyOptions(values) {
+  for (const el of form.elements) {
+    if (!el.name || !(el.name in values)) continue;
+    if (el.type === "checkbox") el.checked = !!values[el.name]; else el.value = values[el.name];
+  }
+}
+try { applyOptions(JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+form.addEventListener("change", () => localStorage.setItem(KEY, JSON.stringify(readOptions())));
+document.getElementById("reset").onclick = () => {
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === "checkbox") el.checked = el.dataset.default === "true"; else el.value = el.dataset.default;
+  }
+  localStorage.removeItem(KEY);
+};
+
+function render() {
+  list.innerHTML = "";
+  files.forEach((f, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span></span><button title="Remove">×</button>`;
+    li.firstChild.textContent = `${f.name} (${(f.size / 1024).toFixed(0)} KB)`;
+    li.lastChild.onclick = () => { files.splice(i, 1); render(); };
+    list.appendChild(li);
+  });
+  go.disabled = files.length === 0;
+}
+function add(newFiles) {
+  for (const f of newFiles) {
+    if (!f.name.toLowerCase().endsWith(".docx")) { statusEl.innerHTML = `<span class="err">${f.name}: only .docx files are supported</span>`; continue; }
+    files.push(f);
+  }
+  render();
+}
+picker.onchange = () => { add(picker.files); picker.value = ""; };
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => add(e.dataTransfer.files));
+
+function showReport(reports) {
+  reportEl.innerHTML = "";
+  for (const [name, counts] of Object.entries(reports)) {
+    const h = document.createElement("h3");
+    h.textContent = name;
+    const table = document.createElement("table");
+    const entries = Object.entries(counts);
+    if (!entries.length) table.innerHTML = "<tr><td>Nothing to clean — file was already tidy.</td></tr>";
+    for (const [k, v] of entries) {
+      const tr = table.insertRow();
+      tr.insertCell().textContent = k.charAt(0).toUpperCase() + k.slice(1);
+      const td = tr.insertCell(); td.className = "n"; td.textContent = v;
+    }
+    reportEl.append(h, table);
+  }
+}
+
+go.onclick = async () => {
+  go.disabled = true;
+  statusEl.textContent = "Cleaning…";
+  reportEl.innerHTML = "";
+  const body = new FormData();
+  files.forEach(f => body.append("files", f));
+  body.append("options", JSON.stringify(readOptions()));
+  try {
+    const res = await fetch("api/clean", { method: "POST", body });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(err.error || res.statusText);
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get("Content-Disposition") || "";
+    const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(cd);
+    const name = m ? decodeURIComponent(m[1] || m[2]) : "clean.docx";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    statusEl.innerHTML = `<span class="ok">Done — downloaded ${name}</span>`;
+    showReport(JSON.parse(res.headers.get("X-Sanitizer-Report") || "{}"));
+  } catch (e) {
+    statusEl.innerHTML = "";
+    const span = document.createElement("span"); span.className = "err"; span.textContent = e.message;
+    statusEl.appendChild(span);
+  } finally {
+    go.disabled = files.length === 0;
+  }
+};
+</script>
+</body>
+</html>
