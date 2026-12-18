@@ -14,6 +14,14 @@ def clean_name(filename: str) -> str:
     return f"{PurePath(filename or 'document.docx').stem}_clean.docx"
 
 
+def unique_name(name: str, taken) -> str:
+    stem, suffix = PurePath(name).stem, PurePath(name).suffix
+    candidate, n = name, 2
+    while candidate in taken:
+        candidate, n = f"{stem} ({n}){suffix}", n + 1
+    return candidate
+
+
 def clean_paths(paths: list[str], names: list[str], options_json: str, out_path: str) -> str:
     """Clean ``paths`` (original file ``names``), write the result (.docx or .zip) to ``out_path``.
 
@@ -30,8 +38,9 @@ def clean_paths(paths: list[str], names: list[str], options_json: str, out_path:
                 data, report = sanitize_bytes(fh.read(), options)
         except ValueError as exc:
             return json.dumps({"error": f"{name}: {exc}"})
-        results.append((clean_name(name), data))
-        reports[name] = report.as_dict()
+        out_name = unique_name(clean_name(name), {n for n, _ in results})
+        results.append((out_name, data))
+        reports[unique_name(name, reports)] = report.as_dict()
     if len(results) == 1:
         download, payload = results[0]
     else:

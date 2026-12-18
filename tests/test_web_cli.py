@@ -65,3 +65,34 @@ def test_static_site_build(tmp_path):
     html = (out / "index.html").read_text()
     assert "pyodide.js" in html and "api/clean" not in html
     assert (out / "py" / "docx_sanitizer" / "core.py").exists()
+
+
+def test_browser_duplicate_names(tmp_path):
+    import json
+    import zipfile
+
+    from docx_sanitizer.browser import clean_paths
+
+    src = tmp_path / "a.docx"
+    src.write_bytes(make_docx(p(r("Hi"))))
+    out = tmp_path / "out.zip"
+    result = json.loads(clean_paths([str(src), str(src)], ["ch.docx", "ch.docx"], "{}", str(out)))
+    assert set(result["reports"]) == {"ch.docx", "ch (2).docx"}
+    assert zipfile.ZipFile(out).namelist() == ["ch_clean.docx", "ch_clean (2).docx"]
+
+
+def test_site_build_refuses_foreign_dir(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    import pytest
+
+    spec = importlib.util.spec_from_file_location("site_build", Path(__file__).parent.parent / "site" / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    (tmp_path / "keep.txt").write_text("x")
+    with pytest.raises(SystemExit):
+        mod.build(tmp_path)
+    assert (tmp_path / "keep.txt").exists()
+    mod.build(tmp_path / "site")
+    mod.build(tmp_path / "site")
