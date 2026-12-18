@@ -25,6 +25,8 @@ PY_FILES = ["__init__.py", "core.py", "browser.py"]
 def build(out: Path) -> Path:
     pkg = ROOT / "docx_sanitizer"
     if out.exists():
+        if any(out.iterdir()) and not (out / ".nojekyll").exists():
+            raise SystemExit(f"{out} is not empty and is not a previous site build; refusing to delete it")
         shutil.rmtree(out)
     (out / "py" / "docx_sanitizer").mkdir(parents=True)
     digest = hashlib.sha256()
