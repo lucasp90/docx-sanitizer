@@ -6,6 +6,9 @@ no local overrides, no Word junk, consistent styles and proper typography.
 Python core + CLI + drag-and-drop web UI. Works directly on the document XML,
 so Word is not needed.
 
+**Online version:** https://lucasp90.github.io/docx-sanitizer/ runs entirely in the browser
+(Python via [Pyodide](https://pyodide.org)); files never leave the user's computer.
+
 ## What it does (all toggleable)
 
 | Area | Cleanup |
@@ -33,6 +36,20 @@ python3 -m venv .venv
 
 Drop one or more `.docx` files, adjust options (remembered in the browser), click **Clean & download**.
 Several files come back as a `.zip`.
+
+## Online version (GitHub Pages)
+
+`site/build.py` renders the same page as a static site that loads Pyodide + lxml from the
+jsDelivr CDN and runs `docx_sanitizer` in the browser. The **Deploy to GitHub Pages** workflow
+builds and publishes it on every push to `main`.
+
+One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+Preview locally:
+
+```bash
+python site/build.py && python -m http.server 8000 --directory _site   # http://localhost:8000
+```
 
 ## CLI
 

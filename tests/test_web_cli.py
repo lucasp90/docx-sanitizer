@@ -35,3 +35,33 @@ def test_cli_folder(tmp_path):
     (tmp_path / "in" / "one.docx").write_bytes(make_docx(p(r("x"))))
     assert main([str(tmp_path / "in"), "-o", str(tmp_path / "out"), "--quotes=off", "-q"]) == 0
     assert (tmp_path / "out" / "one_clean.docx").exists()
+
+
+def test_browser_entry_point(tmp_path):
+    from docx_sanitizer.browser import clean_paths
+
+    src = tmp_path / "in.docx"
+    src.write_bytes(make_docx(p(r("a  b"))))
+    out = tmp_path / "out.bin"
+    result = json.loads(clean_paths([str(src)], ["Book.docx"], "{}", str(out)))
+    assert result["name"] == "Book_clean.docx"
+    assert result["reports"]["Book.docx"]["multiple spaces collapsed"] == 1
+    result = json.loads(clean_paths([str(src), str(src)], ["a.docx", "b.docx"], "{}", str(out)))
+    assert result["name"] == "clean_docx.zip"
+    assert zipfile.ZipFile(out).namelist() == ["a_clean.docx", "b_clean.docx"]
+    bad = tmp_path / "bad.docx"
+    bad.write_bytes(b"nope")
+    assert "error" in json.loads(clean_paths([str(bad)], ["bad.docx"], "{}", str(out)))
+
+
+def test_static_site_build(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("site_build", Path(__file__).parent.parent / "site" / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = mod.build(tmp_path / "site")
+    html = (out / "index.html").read_text()
+    assert "pyodide.js" in html and "api/clean" not in html
+    assert (out / "py" / "docx_sanitizer" / "core.py").exists()

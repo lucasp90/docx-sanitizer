@@ -7,10 +7,10 @@ import io
 import json
 import zipfile
 from dataclasses import fields
-from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request, send_file
 
+from .browser import clean_name
 from .core import Options, sanitize_bytes
 
 MAX_UPLOAD_MB = 100
@@ -32,18 +32,13 @@ def option_groups() -> dict:
     return groups
 
 
-def clean_name(filename: str) -> str:
-    stem = Path(filename or "document.docx").stem
-    return f"{stem}_clean.docx"
-
-
 def create_app() -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
 
     @app.get("/")
     def index():
-        return render_template("index.html", groups=option_groups(), max_mb=MAX_UPLOAD_MB)
+        return render_template("index.html", groups=option_groups(), max_mb=MAX_UPLOAD_MB, static=False)
 
     @app.post("/api/clean")
     def clean():
