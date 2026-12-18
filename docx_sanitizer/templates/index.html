@@ -40,12 +40,13 @@
 <body>
 <main>
   <h1>DOCX Sanitizer</h1>
-  <p class="sub">Trim, clean and sanitize Word files so they place cleanly in InDesign. Files are processed in memory and not stored.</p>
+  <p class="sub">Trim, clean and sanitize Word files so they place cleanly in InDesign.
+    {% if static %}Runs entirely in your browser: your files never leave your computer.{% else %}Files are processed in memory and not stored.{% endif %}</p>
 
   <label class="drop" id="drop">
     <input type="file" id="picker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
     <strong>Drop .docx files here</strong> or tap to choose
-    <small>Multiple files are returned as a .zip · max {{ max_mb }} MB</small>
+    <small>Multiple files are returned as a .zip{% if not static %} · max {{ max_mb }} MB{% endif %}</small>
   </label>
   <ul id="files"></ul>
 
@@ -82,6 +83,7 @@
   {% endfor %}
   </form>
 </main>
+{% if static %}<script src="https://cdn.jsdelivr.net/pyodide/{{ pyodide_version }}/full/pyodide.js"></script>{% endif %}
 <script>
 const KEY = "docx-sanitizer-options";
 const form = document.getElementById("opts");
@@ -92,6 +94,7 @@ const go = document.getElementById("go");
 const statusEl = document.getElementById("status");
 const reportEl = document.getElementById("report");
 let files = [];
+let engineReady = {{ 'false' if static else 'true' }};
 
 function readOptions() {
   const out = {};
@@ -126,11 +129,11 @@ function render() {
     li.lastChild.onclick = () => { files.splice(i, 1); render(); };
     list.appendChild(li);
   });
-  go.disabled = files.length === 0;
+  go.disabled = files.length === 0 || !engineReady;
 }
 function add(newFiles) {
   for (const f of newFiles) {
-    if (!f.name.toLowerCase().endsWith(".docx")) { statusEl.innerHTML = `<span class="err">${f.name}: only .docx files are supported</span>`; continue; }
+    if (!f.name.toLowerCase().endsWith(".docx")) { showStatus(`${f.name}: only .docx files are supported`, "err"); continue; }
     files.push(f);
   }
   render();
@@ -157,36 +160,86 @@ function showReport(reports) {
   }
 }
 
+{% if static %}
+const PY_FILES = ["__init__.py", "core.py", "browser.py"];
+const engine = (async () => {
+  statusEl.textContent = "Loading the cleaning engine… (about 10 MB the first time, then cached)";
+  const py = await loadPyodide();
+  await py.loadPackage("lxml");
+  py.FS.mkdirTree("/app/docx_sanitizer");
+  for (const f of PY_FILES) {
+    const res = await fetch(`py/docx_sanitizer/${f}?v={{ build_id }}`);
+    if (!res.ok) throw new Error(`Could not load ${f}`);
+    py.FS.writeFile(`/app/docx_sanitizer/${f}`, await res.text());
+  }
+  py.runPython("import sys; sys.path.insert(0, '/app')");
+  const cleanPaths = py.pyimport("docx_sanitizer.browser").clean_paths;
+  engineReady = true;
+  statusEl.textContent = "";
+  render();
+  return { py, cleanPaths };
+})();
+engine.catch(e => showError("Could not load the cleaning engine: " + e.message + ". Check your internet connection and reload the page."));
+
+async function cleanFiles(files, options) {
+  const { py, cleanPaths } = await engine;
+  const paths = [], names = [];
+  for (const [i, f] of files.entries()) {
+    const path = `/tmp/in_${i}.docx`;
+    py.FS.writeFile(path, new Uint8Array(await f.arrayBuffer()));
+    paths.push(path); names.push(f.name);
+  }
+  const result = JSON.parse(cleanPaths(py.toPy(paths), py.toPy(names), JSON.stringify(options), "/tmp/out.bin"));
+  if (result.error) throw new Error(result.error);
+  const data = py.FS.readFile("/tmp/out.bin");
+  const type = result.name.endsWith(".zip") ? "application/zip" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  return { blob: new Blob([data], { type }), name: result.name, reports: result.reports };
+}
+{% else %}
+async function cleanFiles(files, options) {
+  const body = new FormData();
+  files.forEach(f => body.append("files", f));
+  body.append("options", JSON.stringify(options));
+  const res = await fetch("api/clean", { method: "POST", body });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  const cd = res.headers.get("Content-Disposition") || "";
+  const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(cd);
+  return {
+    blob: await res.blob(),
+    name: m ? decodeURIComponent(m[1] || m[2]) : "clean.docx",
+    reports: JSON.parse(res.headers.get("X-Sanitizer-Report") || "{}"),
+  };
+}
+{% endif %}
+
+function showStatus(message, cls) {
+  statusEl.innerHTML = "";
+  const span = document.createElement("span"); span.className = cls; span.textContent = message;
+  statusEl.appendChild(span);
+}
+function showError(message) { showStatus(message, "err"); }
+
 go.onclick = async () => {
   go.disabled = true;
   statusEl.textContent = "Cleaning…";
   reportEl.innerHTML = "";
-  const body = new FormData();
-  files.forEach(f => body.append("files", f));
-  body.append("options", JSON.stringify(readOptions()));
+  await new Promise(r => setTimeout(r, 30));  // let the status paint before heavy work
   try {
-    const res = await fetch("api/clean", { method: "POST", body });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: res.statusText }));
-      throw new Error(err.error || res.statusText);
-    }
-    const blob = await res.blob();
-    const cd = res.headers.get("Content-Disposition") || "";
-    const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(cd);
-    const name = m ? decodeURIComponent(m[1] || m[2]) : "clean.docx";
+    const { blob, name, reports } = await cleanFiles(files, readOptions());
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    statusEl.innerHTML = `<span class="ok">Done — downloaded ${name}</span>`;
-    showReport(JSON.parse(res.headers.get("X-Sanitizer-Report") || "{}"));
+    showStatus(`Done — downloaded ${name}`, "ok");
+    showReport(reports);
   } catch (e) {
-    statusEl.innerHTML = "";
-    const span = document.createElement("span"); span.className = "err"; span.textContent = e.message;
-    statusEl.appendChild(span);
+    showError(e.message);
   } finally {
-    go.disabled = files.length === 0;
+    go.disabled = files.length === 0 || !engineReady;
   }
 };
 </script>

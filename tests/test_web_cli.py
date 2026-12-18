@@ -35,3 +35,64 @@ def test_cli_folder(tmp_path):
     (tmp_path / "in" / "one.docx").write_bytes(make_docx(p(r("x"))))
     assert main([str(tmp_path / "in"), "-o", str(tmp_path / "out"), "--quotes=off", "-q"]) == 0
     assert (tmp_path / "out" / "one_clean.docx").exists()
+
+
+def test_browser_entry_point(tmp_path):
+    from docx_sanitizer.browser import clean_paths
+
+    src = tmp_path / "in.docx"
+    src.write_bytes(make_docx(p(r("a  b"))))
+    out = tmp_path / "out.bin"
+    result = json.loads(clean_paths([str(src)], ["Book.docx"], "{}", str(out)))
+    assert result["name"] == "Book_clean.docx"
+    assert result["reports"]["Book.docx"]["multiple spaces collapsed"] == 1
+    result = json.loads(clean_paths([str(src), str(src)], ["a.docx", "b.docx"], "{}", str(out)))
+    assert result["name"] == "clean_docx.zip"
+    assert zipfile.ZipFile(out).namelist() == ["a_clean.docx", "b_clean.docx"]
+    bad = tmp_path / "bad.docx"
+    bad.write_bytes(b"nope")
+    assert "error" in json.loads(clean_paths([str(bad)], ["bad.docx"], "{}", str(out)))
+
+
+def test_static_site_build(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("site_build", Path(__file__).parent.parent / "site" / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = mod.build(tmp_path / "site")
+    html = (out / "index.html").read_text()
+    assert "pyodide.js" in html and "api/clean" not in html
+    assert (out / "py" / "docx_sanitizer" / "core.py").exists()
+
+
+def test_browser_duplicate_names(tmp_path):
+    import json
+    import zipfile
+
+    from docx_sanitizer.browser import clean_paths
+
+    src = tmp_path / "a.docx"
+    src.write_bytes(make_docx(p(r("Hi"))))
+    out = tmp_path / "out.zip"
+    result = json.loads(clean_paths([str(src), str(src)], ["ch.docx", "ch.docx"], "{}", str(out)))
+    assert set(result["reports"]) == {"ch.docx", "ch (2).docx"}
+    assert zipfile.ZipFile(out).namelist() == ["ch_clean.docx", "ch_clean (2).docx"]
+
+
+def test_site_build_refuses_foreign_dir(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    import pytest
+
+    spec = importlib.util.spec_from_file_location("site_build", Path(__file__).parent.parent / "site" / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    (tmp_path / "keep.txt").write_text("x")
+    with pytest.raises(SystemExit):
+        mod.build(tmp_path)
+    assert (tmp_path / "keep.txt").exists()
+    mod.build(tmp_path / "site")
+    mod.build(tmp_path / "site")
