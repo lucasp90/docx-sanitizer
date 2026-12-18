@@ -96,3 +96,32 @@ def test_site_build_refuses_foreign_dir(tmp_path):
     assert (tmp_path / "keep.txt").exists()
     mod.build(tmp_path / "site")
     mod.build(tmp_path / "site")
+
+
+def test_spanish_translations_cover_ui_and_report():
+    import re
+    from pathlib import Path
+
+    from docx_sanitizer.i18n import ES
+    from docx_sanitizer.web import option_groups
+
+    texts = set()
+    for group, items in option_groups().items():
+        texts.add(group)
+        for o in items:
+            texts.update(filter(None, [o["label"], o["help"], *(o["choices"] or {}).values()]))
+    src = (Path(__file__).parent.parent / "docx_sanitizer" / "core.py").read_text()
+    texts.update(re.findall(r'r\.add\("([^"]+)"', src))
+    texts.update(re.findall(r'sub\(.*, "([^"]+)"\)$', src, re.M))
+    texts.update(re.findall(r'raise ValueError\("([^"]+)"', src))
+    html = (Path(__file__).parent.parent / "docx_sanitizer" / "templates" / "index.html").read_text()
+    texts.update(t.replace("&amp;", "&") for t in re.findall(r"data-i18n>([^<{]+)<", html))
+    texts.update(re.findall(r'\bt\("([^"]+)"', html))
+    missing = sorted(t for t in texts if t not in ES)
+    assert not missing, missing
+
+
+def test_pages_embed_translations():
+    app = create_app()
+    html = app.test_client().get("/").get_data(as_text=True)
+    assert "Español" in html and "Limpiar y descargar" in html

@@ -12,6 +12,7 @@ from flask import Flask, jsonify, render_template, request, send_file
 
 from .browser import clean_name
 from .core import Options, sanitize_bytes
+from .i18n import ES
 
 MAX_UPLOAD_MB = 100
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -38,7 +39,7 @@ def create_app() -> Flask:
 
     @app.get("/")
     def index():
-        return render_template("index.html", groups=option_groups(), max_mb=MAX_UPLOAD_MB, static=False)
+        return render_template("index.html", groups=option_groups(), max_mb=MAX_UPLOAD_MB, static=False, es=ES)
 
     @app.post("/api/clean")
     def clean():
