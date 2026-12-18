@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DOCX Sanitizer for InDesign</title>
+<title data-i18n>DOCX Sanitizer for InDesign</title>
 <style>
   :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --accent:#d3365c; --line:#e3e1dc; }
   * { box-sizing: border-box; }
@@ -35,47 +35,50 @@
   th, td { text-align:left; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
   td.n { text-align:right; font-variant-numeric: tabular-nums; width: 90px; }
   h3 { margin: 22px 0 4px; font-size: 15px; }
+  .lang { float: right; font-size: 14px; color: var(--muted); }
+  .lang .link.on { font-weight: 700; text-decoration: none; color: var(--ink); cursor: default; }
 </style>
 </head>
 <body>
 <main>
+  <div class="lang"><button class="link" type="button" data-lang="en">English</button> · <button class="link" type="button" data-lang="es">Español</button></div>
   <h1>DOCX Sanitizer</h1>
-  <p class="sub">Trim, clean and sanitize Word files so they place cleanly in InDesign.
-    {% if static %}Runs entirely in your browser: your files never leave your computer.{% else %}Files are processed in memory and not stored.{% endif %}</p>
+  <p class="sub"><span data-i18n>Trim, clean and sanitize Word files so they place cleanly in InDesign.</span>
+    {% if static %}<span data-i18n>Runs entirely in your browser: your files never leave your computer.</span>{% else %}<span data-i18n>Files are processed in memory and not stored.</span>{% endif %}</p>
 
   <label class="drop" id="drop">
     <input type="file" id="picker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
-    <strong>Drop .docx files here</strong> or tap to choose
-    <small>Multiple files are returned as a .zip{% if not static %} · max {{ max_mb }} MB{% endif %}</small>
+    <strong data-i18n>Drop .docx files here</strong> <span data-i18n>or tap to choose</span>
+    <small><span data-i18n>Multiple files are returned as a .zip</span>{% if not static %} · <span data-i18n>max</span> {{ max_mb }} MB{% endif %}</small>
   </label>
   <ul id="files"></ul>
 
   <div class="actions">
-    <button class="btn" id="go" disabled>Clean &amp; download</button>
-    <button class="link" id="reset" type="button">Reset options to defaults</button>
+    <button class="btn" id="go" disabled data-i18n>Clean &amp; download</button>
+    <button class="link" id="reset" type="button" data-i18n>Reset options to defaults</button>
   </div>
   <div id="status"></div>
   <div id="report"></div>
 
-  <h3>Options</h3>
+  <h3 data-i18n>Options</h3>
   <form id="opts">
   {% for group, items in groups.items() %}
     <details {% if loop.first %}open{% endif %}>
-      <summary>{{ group }}</summary>
+      <summary data-i18n>{{ group }}</summary>
       {% for o in items %}
         <div class="opt">
           {% if o.choices %}
-            <div><div>{{ o.label }}</div>
+            <div><div data-i18n>{{ o.label }}</div>
               <select name="{{ o.name }}" data-default="{{ o.default }}">
                 {% for value, text in o.choices.items() %}
-                  <option value="{{ value }}" {% if value == o.default %}selected{% endif %}>{{ text }}</option>
+                  <option value="{{ value }}" {% if value == o.default %}selected{% endif %} data-i18n>{{ text }}</option>
                 {% endfor %}
               </select>
-              {% if o.help %}<div class="help">{{ o.help }}</div>{% endif %}
+              {% if o.help %}<div class="help" data-i18n>{{ o.help }}</div>{% endif %}
             </div>
           {% else %}
             <input type="checkbox" id="o-{{ o.name }}" name="{{ o.name }}" data-default="{{ 'true' if o.default else 'false' }}" {% if o.default %}checked{% endif %}>
-            <label for="o-{{ o.name }}"><div>{{ o.label }}</div>{% if o.help %}<div class="help">{{ o.help }}</div>{% endif %}</label>
+            <label for="o-{{ o.name }}"><div data-i18n>{{ o.label }}</div>{% if o.help %}<div class="help" data-i18n>{{ o.help }}</div>{% endif %}</label>
           {% endif %}
         </div>
       {% endfor %}
@@ -95,6 +98,42 @@ const statusEl = document.getElementById("status");
 const reportEl = document.getElementById("report");
 let files = [];
 let engineReady = {{ 'false' if static else 'true' }};
+let lastReports = null, lastStatus = null;
+
+const ES = {{ es|tojson }};
+const LANG_KEY = "docx-sanitizer-lang";
+let lang = localStorage.getItem(LANG_KEY) || ((navigator.language || "").toLowerCase().startsWith("es") ? "es" : "en");
+function t(text, params = {}) {
+  const out = (lang === "es" && ES[text]) || text;
+  return out.replace(/\{(\w+)\}/g, (m, k) => (k in params ? params[k] : m));
+}
+function tReport(key) {
+  const m = /^character style '(.*)' applied$/.exec(key);
+  return m ? t("character style '{name}' applied", { name: m[1] }) : t(key);
+}
+function tError(message) {
+  if (lang !== "es") return message;
+  if (ES[message]) return ES[message];
+  for (let i = message.indexOf(": "); i >= 0; i = message.indexOf(": ", i + 1)) {
+    const rest = message.slice(i + 2);
+    if (ES[rest]) return message.slice(0, i + 2) + ES[rest];
+  }
+  return message;
+}
+function setLang(value) {
+  lang = value;
+  localStorage.setItem(LANG_KEY, lang);
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    if (el.dataset.en === undefined) el.dataset.en = el.textContent;
+    el.textContent = t(el.dataset.en);
+  });
+  document.querySelectorAll("[data-lang]").forEach(b => b.classList.toggle("on", b.dataset.lang === lang));
+  render();
+  if (lastReports) showReport(lastReports);
+  if (lastStatus) showStatus(...lastStatus);
+}
+document.querySelectorAll("[data-lang]").forEach(b => b.onclick = () => setLang(b.dataset.lang));
 
 function readOptions() {
   const out = {};
@@ -124,7 +163,8 @@ function render() {
   list.innerHTML = "";
   files.forEach((f, i) => {
     const li = document.createElement("li");
-    li.innerHTML = `<span></span><button title="Remove">×</button>`;
+    li.innerHTML = `<span></span><button>×</button>`;
+    li.lastChild.title = t("Remove");
     li.firstChild.textContent = `${f.name} (${(f.size / 1024).toFixed(0)} KB)`;
     li.lastChild.onclick = () => { files.splice(i, 1); render(); };
     list.appendChild(li);
@@ -133,7 +173,7 @@ function render() {
 }
 function add(newFiles) {
   for (const f of newFiles) {
-    if (!f.name.toLowerCase().endsWith(".docx")) { showStatus(`${f.name}: only .docx files are supported`, "err"); continue; }
+    if (!f.name.toLowerCase().endsWith(".docx")) { showStatus(() => t("{name}: only .docx files are supported", { name: f.name }), "err"); continue; }
     files.push(f);
   }
   render();
@@ -144,16 +184,18 @@ picker.onchange = () => { add(picker.files); picker.value = ""; };
 drop.addEventListener("drop", e => add(e.dataTransfer.files));
 
 function showReport(reports) {
+  lastReports = reports;
   reportEl.innerHTML = "";
   for (const [name, counts] of Object.entries(reports)) {
     const h = document.createElement("h3");
     h.textContent = name;
     const table = document.createElement("table");
     const entries = Object.entries(counts);
-    if (!entries.length) table.innerHTML = "<tr><td>Nothing to clean — file was already tidy.</td></tr>";
+    if (!entries.length) table.insertRow().insertCell().textContent = t("Nothing to clean — file was already tidy.");
     for (const [k, v] of entries) {
       const tr = table.insertRow();
-      tr.insertCell().textContent = k.charAt(0).toUpperCase() + k.slice(1);
+      const label = tReport(k);
+      tr.insertCell().textContent = label.charAt(0).toUpperCase() + label.slice(1);
       const td = tr.insertCell(); td.className = "n"; td.textContent = v;
     }
     reportEl.append(h, table);
@@ -163,7 +205,7 @@ function showReport(reports) {
 {% if static %}
 const PY_FILES = ["__init__.py", "core.py", "browser.py"];
 const engine = (async () => {
-  statusEl.textContent = "Loading the cleaning engine… (about 10 MB the first time, then cached)";
+  showStatus(() => t("Loading the cleaning engine… (about 10 MB the first time, then cached)"), "");
   const py = await loadPyodide();
   await py.loadPackage("lxml");
   py.FS.mkdirTree("/app/docx_sanitizer");
@@ -175,11 +217,11 @@ const engine = (async () => {
   py.runPython("import sys; sys.path.insert(0, '/app')");
   const cleanPaths = py.pyimport("docx_sanitizer.browser").clean_paths;
   engineReady = true;
-  statusEl.textContent = "";
+  showStatus(null);
   render();
   return { py, cleanPaths };
 })();
-engine.catch(e => showError("Could not load the cleaning engine: " + e.message + ". Check your internet connection and reload the page."));
+engine.catch(e => showStatus(() => t("Could not load the cleaning engine: {error}. Check your internet connection and reload the page.", { error: e.message }), "err"));
 
 async function cleanFiles(files, options) {
   const { py, cleanPaths } = await engine;
@@ -216,15 +258,17 @@ async function cleanFiles(files, options) {
 {% endif %}
 
 function showStatus(message, cls) {
+  lastStatus = message ? [message, cls] : null;
   statusEl.innerHTML = "";
-  const span = document.createElement("span"); span.className = cls; span.textContent = message;
+  if (!message) return;
+  const span = document.createElement("span"); span.className = cls; span.textContent = message();
   statusEl.appendChild(span);
 }
-function showError(message) { showStatus(message, "err"); }
 
 go.onclick = async () => {
   go.disabled = true;
-  statusEl.textContent = "Cleaning…";
+  showStatus(() => t("Cleaning…"), "");
+  lastReports = null;
   reportEl.innerHTML = "";
   await new Promise(r => setTimeout(r, 30));  // let the status paint before heavy work
   try {
@@ -234,14 +278,15 @@ go.onclick = async () => {
     a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    showStatus(`Done — downloaded ${name}`, "ok");
+    showStatus(() => t("Done — downloaded {name}", { name }), "ok");
     showReport(reports);
   } catch (e) {
-    showError(e.message);
+    showStatus(() => tError(e.message), "err");
   } finally {
     go.disabled = files.length === 0 || !engineReady;
   }
 };
+setLang(lang);
 </script>
 </body>
 </html>

@@ -16,6 +16,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from docx_sanitizer.i18n import ES  # noqa: E402
 from docx_sanitizer.web import option_groups  # noqa: E402
 
 PYODIDE_VERSION = "v0.27.7"
@@ -36,7 +37,7 @@ def build(out: Path) -> Path:
         (out / "py" / "docx_sanitizer" / name).write_bytes(data)
     env = Environment(loader=FileSystemLoader(pkg / "templates"), autoescape=select_autoescape(["html"]))
     html = env.get_template("index.html").render(
-        groups=option_groups(), static=True, pyodide_version=PYODIDE_VERSION, build_id=digest.hexdigest()[:12],
+        groups=option_groups(), static=True, es=ES, pyodide_version=PYODIDE_VERSION, build_id=digest.hexdigest()[:12],
     )
     (out / "index.html").write_text(html, encoding="utf-8")
     (out / ".nojekyll").write_text("")
