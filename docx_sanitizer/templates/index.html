@@ -133,7 +133,7 @@ function render() {
 }
 function add(newFiles) {
   for (const f of newFiles) {
-    if (!f.name.toLowerCase().endsWith(".docx")) { statusEl.innerHTML = `<span class="err">${f.name}: only .docx files are supported</span>`; continue; }
+    if (!f.name.toLowerCase().endsWith(".docx")) { showStatus(`${f.name}: only .docx files are supported`, "err"); continue; }
     files.push(f);
   }
   render();
@@ -215,11 +215,12 @@ async function cleanFiles(files, options) {
 }
 {% endif %}
 
-function showError(message) {
+function showStatus(message, cls) {
   statusEl.innerHTML = "";
-  const span = document.createElement("span"); span.className = "err"; span.textContent = message;
+  const span = document.createElement("span"); span.className = cls; span.textContent = message;
   statusEl.appendChild(span);
 }
+function showError(message) { showStatus(message, "err"); }
 
 go.onclick = async () => {
   go.disabled = true;
@@ -233,7 +234,7 @@ go.onclick = async () => {
     a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    statusEl.innerHTML = `<span class="ok">Done — downloaded ${name}</span>`;
+    showStatus(`Done — downloaded ${name}`, "ok");
     showReport(reports);
   } catch (e) {
     showError(e.message);
